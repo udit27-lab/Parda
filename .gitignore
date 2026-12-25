@@ -1,0 +1,11 @@
+# never commit keys or real files
+*.parda-key.json
+.parda/
+*.masked.*
+*.restored.*
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+build/
+*.egg-info/

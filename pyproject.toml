@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "parda"
+version = "0.1.0"
+description = "Mask Indian finance files (PAN, GSTIN, Aadhaar, names, amounts) before sharing with AI, then restore the answer. No AI used."
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+dependencies = ["openpyxl>=3.1"]
+
+[project.optional-dependencies]
+pdf = ["pdfplumber>=0.10"]
+word = ["python-docx>=1.1"]
+all = ["pdfplumber>=0.10", "python-docx>=1.1"]
+test = ["pytest", "reportlab"]
+
+[project.scripts]
+parda = "parda.__main__:main"
+
+[tool.setuptools]
+packages = ["parda"]

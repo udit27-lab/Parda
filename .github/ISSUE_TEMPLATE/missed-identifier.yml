@@ -1,0 +1,22 @@
+name: Something wasn't masked
+description: An ID, name or amount slipped through, or something was masked that shouldn't be
+labels: [detection]
+body:
+  - type: markdown
+    attributes:
+      value: "Please describe the format with made-up values only (for example ABCDE1234F), never the real one."
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of value?
+      options: [PAN, GSTIN, Aadhaar, TAN, IFSC, Bank account, Phone, Email or UPI, Person or business name, Rupee amount, Something masked by mistake, Other]
+  - type: textarea
+    id: example
+    attributes:
+      label: A made-up example of how it was written
+      placeholder: "e.g. 'Payee: shri a. k. sharma' in a narration column"
+  - type: input
+    id: filetype
+    attributes:
+      label: File type
+      placeholder: CSV, Excel, PDF, Word, text

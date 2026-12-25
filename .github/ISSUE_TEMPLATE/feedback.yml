@@ -1,0 +1,21 @@
+name: Feedback or idea
+description: Tell us how Parda worked for you, or what it should do next
+labels: [feedback]
+body:
+  - type: markdown
+    attributes:
+      value: "Thanks for trying Parda! Please never paste real PANs, GSTINs, Aadhaar numbers, account numbers or names here."
+  - type: dropdown
+    id: role
+    attributes:
+      label: What do you do?
+      options: [CA or accountant, Finance or ops at a company, Developer, Student, Other]
+  - type: textarea
+    id: used
+    attributes:
+      label: What did you use it for?
+      placeholder: "e.g. masked a vendor ledger before asking ChatGPT for a TDS summary"
+  - type: textarea
+    id: better
+    attributes:
+      label: What would make it more useful?
