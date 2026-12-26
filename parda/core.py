@@ -21,12 +21,30 @@ from pathlib import Path
 from . import detect as D
 
 TOKEN_KINDS = ["PERSON", "ORG", "PAN", "GSTIN", "TAN", "AADHAAR", "IFSC", "ACCT", "PHONE", "EMAIL", "UPI", "NUM"]
-TOKEN_RE = re.compile(r"\b(" + "|".join(TOKEN_KINDS) + r")[ _\-]?(\d{3,})\b")
+_KINDS = "|".join(TOKEN_KINDS)
+# PERSON_001, PERSON 001, PERSON-1 (capitals), or person_001 (any case, underscore only)
+TOKEN_RE = re.compile(rf"(?:({_KINDS})[ _\-]?(\d{{1,4}})|\b((?i:{_KINDS}))_(\d{{1,4}}))\b")
+MONEY_WORDS = re.compile(
+    r"(?i)(balance|total|amount|payable|paid|\bnet\b|gross|salary|\bctc\b|\bgst\b|\btds\b|\btax\b|cost|"
+    r"price|\bfee|value|spen[dt]|revenue|expense|income|outstanding|\bdue\b|withdrawn|deposited|credited|"
+    r"debited|refund|claim|invoice|bill|budget|profit|loss|margin)[^.\n|%]{0,30}$")
+UNITS = {"lakh": Decimal(10**5), "lac": Decimal(10**5), "l": Decimal(10**5), "crore": Decimal(10**7),
+         "cr": Decimal(10**7), "k": Decimal(10**3), "thousand": Decimal(10**3), "million": Decimal(10**6),
+         "mn": Decimal(10**6), "billion": Decimal(10**9), "bn": Decimal(10**9)}
+UNIT_AFTER = re.compile(r"\s?(lakhs?|lacs?|crores?|cr|L|k|thousand|million|mn|billion|bn)\b", re.IGNORECASE)
+COUNT_WORDS = re.compile(
+    r"(?i)^\s*(invoices?|rows?|entries|vendors?|employees?|items?|transactions?|days?|months?|years?|"
+    r"parties|people|times|units|pcs|nos?\b|%)")
 
 NAME_STOPWORDS = {
     "cash", "self", "na", "n/a", "nil", "none", "total", "others", "other", "misc", "miscellaneous",
     "salary", "sundry", "opening balance", "closing balance", "bank charges", "interest", "gst", "tds",
 }
+
+# words that patterns can catch next to a name but are not part of it
+_EDGE = r"(?:TO|FROM|BY|FOR|NEFT|IMPS|RTGS|UPI|MS|M/S|PAN|GSTIN|TAN|IFSC|UID|AADHAAR|ID|NO|A/C|ACCT|REF|DR|CR)"
+_EDGE_WORDS_START = re.compile(rf"^(?:{_EDGE}\.?\s+)+", re.IGNORECASE)
+_EDGE_WORDS_END = re.compile(rf"(?:\s+{_EDGE}\.?)+$", re.IGNORECASE)
 
 MASKED_DECIMALS = 4  # extra precision kept in masked amounts so totals still tie after restoring
 
@@ -38,12 +56,12 @@ def keys_dir() -> Path:
 
 
 def new_factor() -> Decimal:
-    """A random multiplier between 1.5 and 9.5 with 6 decimals, e.g. 3.718204.
+    """A random multiplier between 101 and 999 with 6 decimals, e.g. 158.734912.
 
-    It is not a whole number on purpose: with a whole number like 159, every masked amount
-    would be divisible by 159 and anyone could find the factor.
+    Big, so that if the AI rounds a masked amount to whole rupees, dividing back is still exact
+    to the paisa. Not a whole number, so masked amounts don't all divide evenly by it.
     """
-    micro = 1_500_000 + secrets.randbelow(8_000_001)
+    micro = 101_000_000 + secrets.randbelow(898_000_001)
     return Decimal(micro) / Decimal(1_000_000)
 
 
@@ -228,6 +246,8 @@ class Masker:
     # ---- names
     def learn_name(self, value: str):
         v = re.sub(r"\s+", " ", str(value or "")).strip(" .,;")
+        v = _EDGE_WORDS_START.sub("", v)
+        v = _EDGE_WORDS_END.sub("", v).strip(" .,;")
         if len(v) < 3 or v.casefold() in NAME_STOPWORDS or parse_number(v) or TOKEN_RE.fullmatch(v):
             return
         kind = "ORG" if D.COMPANY_HINT.search(v) else "PERSON"
@@ -237,7 +257,7 @@ class Masker:
     def learn_text(self, text: str):
         if not text:
             return
-        for rx in (D.COMPANY_NAME, D.MS_NAME, D.HONORIFIC_NAME, D.PAYMENT_NAME):
+        for rx in (D.COMPANY_NAME, D.MS_NAME, D.HONORIFIC_NAME, D.PAYMENT_NAME, D.LABEL_NAME):
             for m in rx.finditer(str(text)):
                 self.learn_name(m.group(1))
 
@@ -372,6 +392,22 @@ class Restorer:
             self.report["amounts_restored"].append([str(text).strip(), out])
         return out
 
+    def restore_in_unit(self, raw: str, unit: str) -> str:
+        """'₹9.4 crore' style amounts: undo the multiplier but keep the unit and enough decimals."""
+        value = Decimal(raw.replace(",", ""))
+        mult = UNITS[unit.lower().rstrip("s")] if unit.lower().rstrip("s") in UNITS else UNITS[unit.lower()]
+        real = value * mult / self.key.factor
+        out_val = real / mult
+        digits = max(2, len(raw.split(".")[1]) if "." in raw else 0)
+        # keep about 4 significant figures after any leading zeros
+        if out_val != 0 and abs(out_val) < 1:
+            lead = -abs(out_val).adjusted()
+            digits = max(digits, lead + 3)
+        out = format_number(out_val, number_style(raw), digits, 0)
+        if len(self.report["amounts_restored"]) < 500:
+            self.report["amounts_restored"].append([f"{raw} {unit}", f"{out} {unit}"])
+        return out
+
     def _is_known_masked(self, raw: str) -> bool:
         try:
             v = Decimal(raw.replace(",", "")).quantize(Decimal("0.01"))
@@ -381,7 +417,8 @@ class Restorer:
 
     def restore_tokens(self, s: str) -> str:
         def repl(m):
-            tok = f"{m.group(1)}_{m.group(2)}"
+            kind, digits = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
+            tok = f"{kind.upper()}_{int(digits):03d}"
             if tok in self.key.tokens:
                 self.report["tokens_restored"] += 1
                 return self.key.tokens[tok]
@@ -393,11 +430,54 @@ class Restorer:
     def restore_text(self, text: str, all_numbers: bool = False) -> str:
         if text is None:
             return text
-        s = str(text)
+        lines = str(text).split("\n")
+        out, i = [], 0
+        while i < len(lines):
+            # a markdown table: header line, then a |---| line, then rows
+            if (lines[i].lstrip().startswith("|") and i + 1 < len(lines)
+                    and re.fullmatch(r"\s*\|?[\s:\-|]+\|?\s*", lines[i + 1]) and "-" in lines[i + 1]):
+                headers = [c.strip(" *") for c in lines[i].strip().strip("|").split("|")]
+                money = [self.is_money_header(h) for h in headers]
+                out += [self.restore_tokens(lines[i]), lines[i + 1]]
+                i += 2
+                while i < len(lines) and lines[i].lstrip().startswith("|"):
+                    out.append(self._restore_table_row(lines[i], money))
+                    i += 1
+                continue
+            out.append(self._restore_line(lines[i], all_numbers))
+            i += 1
+        return "\n".join(out)
 
+    def _restore_table_row(self, line: str, money: list) -> str:
+        lead = line[:len(line) - len(line.lstrip())]
+        body = line.strip()
+        cells = body.strip("|").split("|")
+        new = []
+        for j, cell in enumerate(cells):
+            core = cell.strip()
+            bare = core.strip("*")
+            if j < len(money) and money[j] and bare:
+                r = self.restore_amount_text(bare, keep_cents=False)
+                if r is not None:
+                    cell = cell.replace(bare, r, 1)
+                    new.append(cell)
+                    continue
+            new.append(self._restore_line(cell, False))
+        res = "|".join(new)
+        if body.startswith("|"):
+            res = "|" + res
+        if body.endswith("|") and len(body) > 1:
+            res = res + "|"
+        return self.restore_tokens(lead + res)
+
+    def _restore_line(self, s: str, all_numbers: bool) -> str:
         def money(m):
             raw = m.group("a") or m.group("b")
-            new = self.restore_amount_text(raw, keep_cents=False)
+            unit = UNIT_AFTER.match(s, m.end())
+            if unit:
+                new = self.restore_in_unit(raw, unit.group(1))
+            else:
+                new = self.restore_amount_text(raw, keep_cents=False)
             return m.group(0).replace(raw, new, 1)
 
         # numbers first, while tokens (which contain digits) are still in place
@@ -411,15 +491,17 @@ class Restorer:
 
         def bare(m):
             raw = m.group("n")
-            before = s[max(0, m.start() - 1):m.start()]
-            if before == "_":
+            if s[max(0, m.start() - 1):m.start()] == "_":
                 return raw
-            if not (all_numbers or self._is_known_masked(raw)):
-                if len(raw.replace(",", "").split(".")[0]) >= 3 and len(self.report["left_unchanged"]) < 50:
-                    self.report["left_unchanged"].append(raw)
-                return raw
-            return self.restore_amount_text(raw, keep_cents=False)
-        # bare numbers that are exact copies of masked amounts (or all numbers, if asked)
+            plain = raw.replace(",", "")
+            looks_like_money = ("," in raw or "." in raw or len(plain) >= 5)
+            in_context = (looks_like_money and MONEY_WORDS.search(s[max(0, m.start() - 40):m.start()])
+                          and not COUNT_WORDS.match(s[m.end():m.end() + 14]))
+            if all_numbers or self._is_known_masked(raw) or in_context:
+                return self.restore_amount_text(raw, keep_cents=False)
+            if len(plain.split(".")[0]) >= 3 and len(self.report["left_unchanged"]) < 50:
+                self.report["left_unchanged"].append(raw)
+            return raw
         s = _sub_outside_currency(s, bare)
         return self.restore_tokens(s)
 

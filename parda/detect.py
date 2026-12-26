@@ -65,7 +65,7 @@ ID_PATTERNS = [
     ("IFSC", re.compile(r"\b[A-Za-z]{4}0[A-Za-z0-9]{6}\b")),
     ("ACCT", re.compile(r"(?i)\b(?:a/c|acct|account|ac)\b\.?\s*(?:no\.?|number|#)?\s*[:\-]?\s*(\d[\d \-]{6,20}\d)")),
     ("AADHAAR", re.compile(r"\b[2-9][0-9]{3}[ \-]?[0-9]{4}[ \-]?[0-9]{4}\b")),
-    ("PHONE", re.compile(r"(?<![\d.])(?:\+91[ \-]?|0)?[6-9][0-9]{4}[ \-]?[0-9]{5}(?!\d|\.\d)")),
+    ("PHONE", re.compile(r"(?<![\w.+])(?:\+91[ \-]?|0)?[6-9][0-9]{4}[ \-]?[0-9]{5}(?!\d|\.\d)")),
 ]
 
 
@@ -87,6 +87,13 @@ PAYMENT_NAME = re.compile(
     r"\b(?:NEFT|IMPS|RTGS|UPI)\b[^A-Za-z]{0,20}(?:(?:TO|FROM|BY|to|from|by)\s+)?"
     r"((?:[A-Z][a-z]+|[A-Z]{2,})(?:\s(?:[A-Z][a-z]+|[A-Z]{2,})){1,2})")
 
+LABEL_NAME = re.compile(
+    r"(?:\b(?:Name|Employee(?:\s+Name)?|Payee|Beneficiary|Party(?:\s+Name)?|Vendor(?:\s+Name)?|"
+    r"Customer(?:\s+Name)?|Account\s+Holder|Proprietor|Director|Dear)\s*[:\-]\s*"
+    r"|\b(?:slip|statement|invoice|bill|receipt|advice)\s+(?:for|to)\s+"
+    r"|\b(?:paid|payable|issued|billed|transferred)\s+to\s+)"
+    r"((?:[A-Z][a-z]+|[A-Z]{2,})(?:\s(?:[A-Z][a-z]+|[A-Z]{2,})){1,3})")
+
 # ---------------------------------------------------------------- columns
 
 NAME_HEADER = re.compile(
@@ -99,8 +106,8 @@ AADHAAR_HEADER = re.compile(r"(?i)\b(aadhaar|aadhar|uid)\b")
 
 MONEY_HEADER = re.compile(
     r"(?i)(amount|amt|value|total|debit|credit|balance|gst|cgst|sgst|igst|tds|tax|salary|gross|"
-    r"\bnet\b|basic|hra|allowance|bonus|\bpay\b|payable|receivable|price|cost|fee|charges|"
-    r"withdrawal|deposit|revenue|expense|income|reimburse|deduction|\bmrp\b|₹|\brs\b|\binr\b)")
+    r"\bnet\b|basic|hra|\bctc\b|allowance|bonus|\bpay\b|payable|receivable|price|cost|fee|charges|"
+    r"withdrawal|deposit|revenue|expense|income|reimburse|deduction|\bmrp\b|\bsum\b|spend|spent|outstanding|\bdue\b|owed|aggregate|₹|\brs\b|\binr\b)")
 NOT_MONEY_HEADER = re.compile(
     r"(?i)(%|percent|gstin|\bpan\b|\brate\b|qty|quantity|count|\bno\b|number|\bid\b|date|days|year|month|"
     r"hsn|sac|code|ratio|units)")
@@ -133,6 +140,6 @@ NUMBER = r"\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d+(?:\.\d+)?"
 NUMBER_RE = re.compile(rf"^\s*(-|\()?\s*(?:₹|Rs\.?|INR)?\s*({NUMBER})\s*(\))?\s*(?:/-)?\s*$", re.I)
 # A rupee amount inside text: ₹ 5,000 / Rs. 5000 / INR 5,000.00 / 5,000 rupees
 CURRENCY_IN_TEXT = re.compile(
-    rf"(?:(?P<pre>₹|\bRs\.?|\bINR)\s?(?P<a>{NUMBER}))|(?:(?P<b>{NUMBER})\s?(?P<post>rupees|/-))",
+    rf"(?:(?P<pre>₹|\bRs\.?|\bINR)\s?(?P<a>-?(?:{NUMBER})))|(?:(?P<b>{NUMBER})\s?(?P<post>rupees|/-))",
     re.I)
 BARE_NUMBER_IN_TEXT = re.compile(rf"(?<![\w.,])(?P<n>{NUMBER})(?![\w%]|[.,]\d)")

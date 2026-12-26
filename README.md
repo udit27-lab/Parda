@@ -52,9 +52,9 @@ The same value always gets the same token, so the AI can still group, count and 
 
 ## How the amounts work
 
-Every amount in a file is multiplied by one secret number, for example 3.718204. When the AI adds, subtracts, averages or takes a percentage, its answer is also 3.718204 times the real one, so Parda divides it back and you get the exact real figure.
+Every amount in a file is multiplied by one secret number between 101 and 999, for example 458.302917. When the AI adds, subtracts, averages or takes a percentage, its answer is also 458.302917 times the real one, so Parda divides it back and you get the exact real figure. The number is large on purpose: even if the AI rounds a masked amount to whole rupees, the restored figure is still right to the paisa.
 
-The secret number is not a whole number on purpose. With a whole number like 159, every masked amount would divide evenly by 159, and anyone could work it out.
+It is not a whole number on purpose either. With a whole number like 159, every masked amount would divide evenly by 159, and anyone could work it out.
 
 **Where one multiplier breaks, and what Parda does about it:**
 
@@ -66,7 +66,7 @@ The secret number is not a whole number on purpose. With a whole number like 159
 | Amount × amount, squares, variance | No, they scale twice | Avoid, or restore and recompute |
 | Counts, quantities, percentages, dates | Not touched | Nothing |
 
-Parda only changes numbers it recognises as amounts. When you paste an answer back, numbers without a ₹ sign are left alone unless they copy a masked amount exactly, and Parda lists them so you can check. The page gives you a line to add to your prompt asking the AI to write ₹ before every amount.
+Parda only changes numbers it recognises as amounts: numbers with ₹, Rs or INR, numbers in money columns of a table (CSV, Excel or a markdown table in the chat), numbers right after words like "total" or "balance", and exact copies of masked amounts. Amounts in lakh, crore, k or million keep their unit. Percentages, counts and years are left alone, and anything unclear is listed so you can check. The page gives you a line to add to your prompt asking the AI to write ₹ before every amount.
 
 ## Your key file
 

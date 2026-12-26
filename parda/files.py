@@ -55,15 +55,33 @@ def _header_index(rows: list[list]) -> int:
 
 # ------------------------------------------------------------------ CSV
 
+def _guess_delimiter(text: str) -> str:
+    """Pick the delimiter that splits most lines into the same number of columns.
+
+    csv.Sniffer gets confused by title rows above the header, which bank exports often have.
+    """
+    lines = [l for l in text.splitlines()[:200] if l.strip()]
+    best, best_score = ",", -1
+    for d in [",", ";", "\t", "|"]:
+        counts = [len(next(csv.reader([l], delimiter=d))) for l in lines]
+        multi = [c for c in counts if c > 1]
+        if not multi:
+            continue
+        common = max(set(multi), key=multi.count)
+        score = multi.count(common) * common
+        if score > best_score:
+            best, best_score = d, score
+    return best
+
+
+class _Dialect(csv.excel):
+    pass
+
+
 def _read_csv(data: bytes, ext: str):
     text = _decode(data)
-    if ext == ".tsv":
-        dialect = csv.excel_tab
-    else:
-        try:
-            dialect = csv.Sniffer().sniff(text[:5000], delimiters=",;\t|")
-        except csv.Error:
-            dialect = csv.excel
+    dialect = _Dialect
+    dialect.delimiter = "\t" if ext == ".tsv" else _guess_delimiter(text)
     return list(csv.reader(io.StringIO(text), dialect)), dialect
 
 
