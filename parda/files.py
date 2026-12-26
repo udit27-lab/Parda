@@ -135,6 +135,7 @@ def mask_file(name: str, data: bytes, strict: bool = False):
 
     elif ext == ".docx":
         result = _out_name(name, "masked"), _mask_docx(data, m)
+        key.money_columns = sorted(set(key.money_columns))
 
     else:
         text = _decode(data)
@@ -203,7 +204,7 @@ def _mask_excel(data: bytes, m: Masker, key: Key) -> bytes:
                 if isinstance(v, (int, float)):
                     if role == "money":
                         cell.value = float(m.scale(Decimal(str(v)), str(v)))
-                    elif role in ("account", "aadhaar"):
+                    elif role in ("account", "aadhaar", "idnum"):
                         cell.value = m.mask_cell_text(str(int(v)) if float(v).is_integer() else str(v), role)
                     continue
                 if isinstance(v, str) and not v.startswith("="):
@@ -272,16 +273,44 @@ def _rewrite_paragraph(p, fn):
             run.text = ""
 
 
+def _set_cell_text(cell, text):
+    paras = cell.paragraphs
+    if not paras:
+        return
+    _rewrite_paragraph(paras[0], lambda _old: text)
+    for p in paras[1:]:
+        _rewrite_paragraph(p, lambda _old: "")
+
+
+def _body_paragraphs(doc):
+    yield from doc.paragraphs
+
+
 def _mask_docx(data: bytes, m: Masker) -> bytes:
     try:
         import docx
     except ImportError as e:
         raise UnsupportedFile("Word support needs one extra package: pip install python-docx") from e
     d = docx.Document(io.BytesIO(data))
-    for p in _docx_paragraphs(d):
+    tables = []
+    for t in d.tables:
+        rows = [[c.text for c in r.cells] for r in t.rows]
+        h, roles = _mask_rows(rows, m, m.key, "table")
+        tables.append((t, rows, h, roles))
+        _learn_rows(rows, h, roles, m)
+    for p in _body_paragraphs(d):
         m.learn_text(p.text)
-    for p in _docx_paragraphs(d):
+    for p in _body_paragraphs(d):
         _rewrite_paragraph(p, m.mask_text)
+    for t, rows, h, roles in tables:
+        for i, r in enumerate(t.rows):
+            if i == h:
+                continue
+            for j, cell in enumerate(r.cells):
+                old = rows[i][j]
+                new = m.mask_cell_text(old, roles[j] if i > h and j < len(roles) else None) if i > h else m.mask_text(old)
+                if new != old:
+                    _set_cell_text(cell, new)
     buf = io.BytesIO()
     d.save(buf)
     return buf.getvalue()
@@ -290,8 +319,18 @@ def _mask_docx(data: bytes, m: Masker) -> bytes:
 def _restore_docx(data: bytes, r: Restorer) -> bytes:
     import docx
     d = docx.Document(io.BytesIO(data))
-    for p in _docx_paragraphs(d):
+    for p in _body_paragraphs(d):
         _rewrite_paragraph(p, r.restore_text)
+    for t in d.tables:
+        rows = [[c.text for c in row.cells] for row in t.rows]
+        h = _header_index(rows)
+        money = [r.is_money_header(x) for x in (rows[h] if h >= 0 else [])]
+        for i, row in enumerate(t.rows):
+            for j, cell in enumerate(row.cells):
+                old = rows[i][j]
+                new = r.restore_cell_text(old, i > h and j < len(money) and money[j])
+                if new != old:
+                    _set_cell_text(cell, new)
     buf = io.BytesIO()
     d.save(buf)
     return buf.getvalue()

@@ -20,7 +20,8 @@ from pathlib import Path
 
 from . import detect as D
 
-TOKEN_KINDS = ["PERSON", "ORG", "PAN", "GSTIN", "TAN", "AADHAAR", "IFSC", "ACCT", "PHONE", "EMAIL", "UPI", "NUM"]
+TOKEN_KINDS = ["PERSON", "ORG", "PAN", "GSTIN", "TAN", "AADHAAR", "IFSC", "ACCT", "PHONE", "EMAIL", "UPI",
+               "CARD", "CIN", "REF", "WORDS", "NUM"]
 _KINDS = "|".join(TOKEN_KINDS)
 # PERSON_001, PERSON 001, PERSON-1 (capitals), or person_001 (any case, underscore only)
 TOKEN_RE = re.compile(rf"(?:({_KINDS})[ _\-]?(\d{{1,4}})|\b((?i:{_KINDS}))_(\d{{1,4}}))\b")
@@ -98,12 +99,14 @@ def number_style(text: str) -> dict:
     else:
         grouping = None
     prefix = re.match(r"^\s*(\(|-)?\s*((?:₹|Rs\.?|INR)\s?)?", s, re.I)
+    tail = re.search(rf"(?:{D.NUMBER})\)?(.*?)\s*$", s)
+    suffix = tail.group(1) if tail else ""
     return {
         "decimals": decimals,
         "grouping": grouping,
         "paren": s.strip().startswith("("),
         "currency": (prefix.group(2) or "") if prefix else "",
-        "suffix": "/-" if s.strip().endswith("/-") else "",
+        "suffix": suffix if re.fullmatch(r"\s*(?:/-|(?i:dr|cr)\.?)?", suffix) else "",
     }
 
 
@@ -257,15 +260,21 @@ class Masker:
     def learn_text(self, text: str):
         if not text:
             return
-        for rx in (D.COMPANY_NAME, D.MS_NAME, D.HONORIFIC_NAME, D.PAYMENT_NAME, D.LABEL_NAME):
-            for m in rx.finditer(str(text)):
+        t = str(text)
+        for m in D.COMPANY_NAME.finditer(t):
+            # "DIRECTORS OF NIRMAL PHARMA PRIVATE LIMITED" -> "NIRMAL PHARMA PRIVATE LIMITED"
+            self.learn_name(re.split(r"(?i)\b(?:of|the|for|to|by|at|in|from|with)\s+", m.group(1))[-1])
+        for rx in (D.MS_NAME, D.HONORIFIC_NAME, D.PAYMENT_NAME, D.LABEL_NAME, D.EMAIL_HEADER_NAME, D.SIGNOFF_NAME):
+            for m in rx.finditer(t):
                 self.learn_name(m.group(1))
+        for name in D.narration_names(t):
+            self.learn_name(name)
 
     def _names_regex(self):
         if self._name_re is None and self.names:
             alts = sorted(self.names, key=len, reverse=True)
             self._name_re = re.compile(
-                r"(?<!\w)(" + "|".join(re.escape(a).replace(r"\ ", r"\s+") for a in alts) + r")(?!\w)",
+                r"(?<!\w)(" + "|".join(re.escape(a).replace(r"\ ", r"[ \t]+") for a in alts) + r")(?!\w)",
                 re.IGNORECASE)
         return self._name_re
 
@@ -302,6 +311,8 @@ class Masker:
                     return whole
                 if kind == "AADHAAR" and not D.aadhaar_valid(whole):
                     return whole
+                if kind == "CARD" and not D.luhn_ok(whole):
+                    return whole
                 if m.groups():
                     inner = m.group(1)
                     start = m.start(1) - m.start(0)
@@ -312,7 +323,7 @@ class Masker:
         rx = self._names_regex()
         if rx:
             def name_repl(m):
-                name = re.sub(r"\s+", " ", m.group(1))
+                name = re.sub(r"[ \t]+", " ", m.group(1))
                 return self.token(self.names.get(name.casefold(), "PERSON"), name)
             s = rx.sub(name_repl, s)
 
@@ -336,6 +347,8 @@ class Masker:
         h = str(header or "")
         if D.is_aadhaar_header(h):
             return "aadhaar"
+        if D.is_id_header(h):
+            return "idnum"
         if D.is_account_header(h):
             return "account"
         if D.is_name_header(h):
@@ -347,7 +360,11 @@ class Masker:
     def mask_cell_text(self, value: str, role: str | None) -> str:
         if value is None or str(value).strip() == "":
             return value
-        v = str(value)
+        raw = str(value)
+        lead, core, trail = re.match(r"^(\s*)(.*?)(\s*)$", raw, re.S).groups()
+        return lead + self._mask_cell_core(core, role) + trail
+
+    def _mask_cell_core(self, v: str, role: str | None) -> str:
         if role == "money":
             masked = self.mask_amount_text(v)
             if masked is not None:
@@ -356,6 +373,8 @@ class Masker:
             return self.token("ACCT", v.strip().lstrip("'"))
         if role == "aadhaar" and re.fullmatch(r"\s*\d[\d \-]{10,14}\d\s*", v):
             return self.token("AADHAAR", v.strip())
+        if role == "idnum" and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 \-/]{3,30}", v.strip()) and re.search(r"\d", v):
+            return self.token("REF", v.strip())
         if role == "name" and not TOKEN_RE.fullmatch(v.strip()):
             name = re.sub(r"\s+", " ", v).strip(" .,;")
             if name.casefold() not in NAME_STOPWORDS and len(name) >= 3 and not parse_number(name):
@@ -508,6 +527,10 @@ class Restorer:
     def restore_cell_text(self, value: str, is_money_col: bool) -> str:
         if value is None or str(value).strip() == "":
             return value
+        lead, core, trail = re.match(r"^(\s*)(.*?)(\s*)$", str(value), re.S).groups()
+        return lead + self._restore_cell_core(core, is_money_col) + trail
+
+    def _restore_cell_core(self, value: str, is_money_col: bool) -> str:
         if is_money_col:
             out = self.restore_amount_text(str(value))
             if out is not None:

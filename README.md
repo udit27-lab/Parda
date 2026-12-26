@@ -44,8 +44,11 @@ python -m parda keys                     # lists saved keys
 | PAN, GSTIN, TAN, IFSC | Format rules (GSTIN and PAN holder type checked) | `PAN_001`, `GSTIN_001` |
 | Aadhaar | 12 digits that pass the Verhoeff checksum, or any value in an Aadhaar column | `AADHAAR_001` |
 | Bank account numbers | Account columns, or digits after A/c, Acct, Account | `ACCT_001` |
-| Phones, emails, UPI IDs | Indian mobile formats, email and UPI patterns | `PHONE_001`, `EMAIL_001`, `UPI_001` |
-| People and businesses | Name columns (Vendor, Party, Employee…), titles (Mr, Shri, M/s), endings (Pvt Ltd, LLP, Traders), NEFT/IMPS/UPI narrations | `PERSON_001`, `ORG_001` |
+| Phones, emails, UPI IDs | Indian mobile and landline formats, email and UPI patterns | `PHONE_001`, `EMAIL_001`, `UPI_001` |
+| Card numbers | 13 to 19 digits that pass the Luhn check | `CARD_001` |
+| CIN, DIN, UAN, ESIC, UTR, customer IDs | Company ID format, bank UTR format, or a label like DIN:, UAN, Customer ID, or a column with that name | `CIN_001`, `REF_001` |
+| Amounts in words | "Rupees One Lakh … Only" | `WORDS_001` |
+| People and businesses | Name columns (Vendor, Party, Employee…), titles (Mr, Shri, M/s, CA), endings (Pvt Ltd, LLP, Traders), labels (Name:, Signatory:), email From/To lines and sign-offs, NEFT/IMPS/UPI narrations | `PERSON_001`, `ORG_001` |
 | Rupee amounts | Money columns (Amount, Total, GST, TDS, Salary…) and ₹ / Rs / INR in text | multiplied by a secret number |
 
 The same value always gets the same token, so the AI can still group, count and compare.
@@ -90,7 +93,7 @@ pip install pytest reportlab
 python -m pytest tests
 ```
 
-The tests use only invented data from `tests/make_fake_data.py`, including a round trip where a pretend AI totals the masked file and the restored totals must match the real ones to the paisa.
+`tests/test_backtest.py` and `tests/test_backtest_hard.py` run over 330 checks on invented bank statements (CSV and Excel, Dr/Cr columns, title rows), GST returns, tax invoices, payroll, board minutes, emails and card statements. Each check either confirms that nothing sensitive is left in the masked file, or that a pretend AI answer restores to the right real values. The tests use only invented data from `tests/make_fake_data.py`, including a round trip where a pretend AI totals the masked file and the restored totals must match the real ones to the paisa.
 
 ## Feedback
 
